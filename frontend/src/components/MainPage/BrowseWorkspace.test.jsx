@@ -111,3 +111,35 @@ test("refreshes an open preview when notes change", () => {
   expect(screen.getAllByText("New unassigned note")).toHaveLength(2);
   expect(screen.getAllByText("Loaded after preview opened")).toHaveLength(2);
 });
+
+test("sorts preview notes and displays the corresponding date beside each title", () => {
+  const newerEdit = "2026-07-24T12:00:00.000Z";
+  const newerCreation = "2026-07-23T14:00:00.000Z";
+  render(
+    pickerWithNotes({
+      1: { ...notes[1], updatedAt: newerEdit },
+      2: {
+        ...notes[2],
+        notebookId: 10,
+        createdAt: newerCreation,
+        updatedAt: newerCreation,
+        title: "Second work note",
+      },
+    })
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /Work 2 notes/i }));
+  const list = screen.getByRole("list");
+  const firstTitle = () => list.querySelector(".notebookPreviewItemTitle").textContent;
+  const firstDate = () => list.querySelector("time").dateTime;
+
+  expect(firstTitle()).toBe("Work note");
+  expect(firstDate()).toBe(newerEdit);
+
+  const sort = screen.getByRole("button", { name: "Sort by Date edited" });
+  fireEvent.click(sort);
+  fireEvent.click(screen.getByRole("button", { name: "Date created" }));
+  expect(sort.getAttribute("aria-expanded")).toBe("false");
+  expect(firstTitle()).toBe("Second work note");
+  expect(firstDate()).toBe(newerCreation);
+});

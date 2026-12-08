@@ -31,7 +31,7 @@ export const deleteNote = id => async dispatch => {
   }
 };
 
-export const editNote = note => async dispatch => {
+export const editNote = note => async (dispatch, getState) => {
   const { content, title, id, notebookId } = note;
   const response = await csrfFetch(`/api/note/edit/${id}`, {
     method: "PUT",
@@ -39,7 +39,11 @@ export const editNote = note => async dispatch => {
     body: JSON.stringify({ content, title, id, notebookId }),
   });
   if (response.ok) {
-    dispatch(addOneNote(note));
+    dispatch(addOneNote({
+      ...getState().notes[id],
+      ...note,
+      updatedAt: new Date().toISOString(),
+    }));
     return true;
   }
   return false;

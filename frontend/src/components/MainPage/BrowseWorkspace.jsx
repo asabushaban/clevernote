@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import parseHtml from "html-react-parser";
 import { prettyDateMaker } from "../../helpers";
 import {
@@ -19,9 +19,83 @@ function textPreview(html, max = 96) {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-function sortNotesByUpdated(list) {
+function noteTimestamp(note, sortBy) {
+  const date = sortBy === "createdAt" ? note.createdAt : note.updatedAt || note.createdAt;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) ? timestamp : -Infinity;
+}
+
+function sortNotesByDate(list, sortBy = "updatedAt") {
   return [...list].sort(
-    (a, b) => new Date(b?.updatedAt || b?.createdAt) - new Date(a?.updatedAt || a?.createdAt)
+    (a, b) => noteTimestamp(b, sortBy) - noteTimestamp(a, sortBy)
+  );
+}
+
+const previewDateFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+const previewSortOptions = [
+  ["createdAt", "Date created"],
+  ["updatedAt", "Date edited"],
+];
+
+function PreviewSort({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+
+  const closeAndFocus = () => {
+    setOpen(false);
+    triggerRef.current.focus();
+  };
+
+  return (
+    <div
+      className="notebookPreviewSort"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          closeAndFocus();
+        }
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="notebookPreviewSortTrigger"
+        aria-expanded={open}
+        onClick={event => {
+          event.currentTarget.focus();
+          setOpen(previous => !previous);
+        }}
+      >
+        <span className="notebookPreviewSortLabel">Sort by</span>
+        {previewSortOptions.find(([key]) => key === value)[1]}
+      </button>
+      {open && (
+        <div className="notebookPreviewSortMenu" role="group" aria-label="Sort options">
+          {previewSortOptions.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={value === key}
+              onClick={() => {
+                onChange(key);
+                closeAndFocus();
+              }}
+            >
+              {label}
+              {value === key && <span aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -36,6 +110,7 @@ export function NotebookPickerPanel({
   const [expandedKey, setExpandedKey] = useState(null);
   const [activePreviewNoteByKey, setActivePreviewNoteByKey] = useState({});
   const [previewContext, setPreviewContext] = useState(null);
+  const [previewSortBy, setPreviewSortBy] = useState("updatedAt");
   const [isAddNotebookOpen, setIsAddNotebookOpen] = useState(false);
   const [newNotebookName, setNewNotebookName] = useState("");
   const [createError, setCreateError] = useState("");
@@ -105,7 +180,7 @@ export function NotebookPickerPanel({
         ? NO_NOTEBOOK
         : openCtx?.notebook;
     const scoped = notesInCollection(notes, collection);
-    const sorted = sortNotesByUpdated(scoped);
+    const sorted = sortNotesByDate(scoped, previewSortBy);
     const firstNoteId = sorted[0]?.id || null;
     const activeNoteId = activePreviewNoteByKey[key] || firstNoteId;
     const activeNote =
@@ -126,6 +201,13 @@ export function NotebookPickerPanel({
             {sorted.length} note{sorted.length === 1 ? "" : "s"} in this{" "}
             {openCtx?.type === "notebook" ? "notebook" : "collection"}
           </p>
+          {sorted.length > 0 && (
+            <PreviewSort
+              key={key}
+              value={previewSortBy}
+              onChange={setPreviewSortBy}
+            />
+          )}
           <button
             type="button"
             className="uiButton uiButtonGhost notebookPreviewOpenNotebookBtn"
@@ -152,24 +234,37 @@ export function NotebookPickerPanel({
         ) : (
           <div className="notebookPreviewLayout">
             <ul className="notebookPreviewList notebookPreviewList--left">
-              {sorted.map(n => (
-                <li key={n.id} className="notebookPreviewItem">
-                  <button
-                    type="button"
-                    className={`notebookPreviewItemBtn${
-                      n.id === activeNote?.id ? " is-active" : ""
-                    }`}
-                    onMouseEnter={() => onHoverNote(n)}
-                    onFocus={() => onHoverNote(n)}
-                    onClick={() => onOpenNote(n, openCtx)}
-                  >
-                    <span className="notebookPreviewItemTitle">{n.title}</span>
-                    <span className="notebookPreviewItemSnippet">
-                      {textPreview(n.content, 54) || "Empty note"}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {sorted.map(n => {
+                const timestamp = noteTimestamp(n, previewSortBy);
+                return (
+                  <li key={n.id} className="notebookPreviewItem">
+                    <button
+                      type="button"
+                      className={`notebookPreviewItemBtn${
+                        n.id === activeNote?.id ? " is-active" : ""
+                      }`}
+                      onMouseEnter={() => onHoverNote(n)}
+                      onFocus={() => onHoverNote(n)}
+                      onClick={() => onOpenNote(n, openCtx)}
+                    >
+                      <span className="notebookPreviewItemHeading">
+                        <span className="notebookPreviewItemTitle">{n.title}</span>
+                        {Number.isFinite(timestamp) && (
+                          <time
+                            className="notebookPreviewItemDate"
+                            dateTime={new Date(timestamp).toISOString()}
+                          >
+                            {previewDateFormat.format(timestamp)}
+                          </time>
+                        )}
+                      </span>
+                      <span className="notebookPreviewItemSnippet">
+                        {textPreview(n.content, 54) || "Empty note"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             <div className="notebookPreviewFocus">
               <h4 className="notebookPreviewFocusTitle">
@@ -392,7 +487,7 @@ export function NotesListPanel({
   const pageSize = 12;
   const title = collectionLabel(selectedNotebook);
   const list = useMemo(
-    () => sortNotesByUpdated(notesInCollection(notes, selectedNotebook)),
+    () => sortNotesByDate(notesInCollection(notes, selectedNotebook)),
     [notes, selectedNotebook]
   );
 
