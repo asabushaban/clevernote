@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import parseHtml from "html-react-parser";
 import { prettyDateMaker } from "../../helpers";
 import {
@@ -19,15 +19,90 @@ function textPreview(html, max = 96) {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-function sortNotesByUpdated(list) {
+function noteTimestamp(note, sortBy) {
+  const date = sortBy === "createdAt" ? note.createdAt : note.updatedAt || note.createdAt;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) ? timestamp : -Infinity;
+}
+
+function sortNotesByDate(list, sortBy = "updatedAt") {
   return [...list].sort(
-    (a, b) => new Date(b?.updatedAt || b?.createdAt) - new Date(a?.updatedAt || a?.createdAt)
+    (a, b) => noteTimestamp(b, sortBy) - noteTimestamp(a, sortBy)
+  );
+}
+
+const previewDateFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+const previewSortOptions = [
+  ["createdAt", "Date created"],
+  ["updatedAt", "Date edited"],
+];
+
+function PreviewSort({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+
+  const closeAndFocus = () => {
+    setOpen(false);
+    triggerRef.current.focus();
+  };
+
+  return (
+    <div
+      className="notebookPreviewSort"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          closeAndFocus();
+        }
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="notebookPreviewSortTrigger"
+        aria-expanded={open}
+        onClick={event => {
+          event.currentTarget.focus();
+          setOpen(previous => !previous);
+        }}
+      >
+        <span className="notebookPreviewSortLabel">Sort by</span>
+        {previewSortOptions.find(([key]) => key === value)[1]}
+      </button>
+      {open && (
+        <div className="notebookPreviewSortMenu" role="group" aria-label="Sort options">
+          {previewSortOptions.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={value === key}
+              onClick={() => {
+                onChange(key);
+                closeAndFocus();
+              }}
+            >
+              {label}
+              {value === key && <span aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 export function NotebookPickerPanel({
   notebooks,
   notes,
+  userId,
   onOpenNotebook,
   onOpenNote,
   onCreateNote,
@@ -36,11 +111,61 @@ export function NotebookPickerPanel({
   const [expandedKey, setExpandedKey] = useState(null);
   const [activePreviewNoteByKey, setActivePreviewNoteByKey] = useState({});
   const [previewContext, setPreviewContext] = useState(null);
+  const [previewSortBy, setPreviewSortBy] = useState("updatedAt");
   const [isAddNotebookOpen, setIsAddNotebookOpen] = useState(false);
   const [newNotebookName, setNewNotebookName] = useState("");
   const [createError, setCreateError] = useState("");
   const [isCreatingNotebook, setIsCreatingNotebook] = useState(false);
   const list = useMemo(() => Object.values(notebooks), [notebooks]);
+  const orderKey = userId == null ? null : `clevernote:notebook-order:${userId}`;
+  const [preferredOrder, setPreferredOrder] = useState(() => {
+    try {
+      const saved = orderKey && JSON.parse(window.localStorage.getItem(orderKey));
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const draggedNotebook = useRef(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const railList = useMemo(() => {
+    const ranks = new Map(preferredOrder.map((id, index) => [id, index]));
+    return [...list].sort((a, b) => {
+      const rankA = ranks.get(a.id) ?? Infinity;
+      const rankB = ranks.get(b.id) ?? Infinity;
+      if (rankA !== rankB) return rankA - rankB;
+      return (
+        noteTimestamp(b, "createdAt") - noteTimestamp(a, "createdAt") ||
+        b.id - a.id
+      );
+    });
+  }, [list, preferredOrder]);
+
+  const saveNotebookOrder = order => {
+    setPreferredOrder(order);
+    try {
+      if (orderKey) window.localStorage.setItem(orderKey, JSON.stringify(order));
+    } catch {
+      // Keep the current order available if browser storage is unavailable.
+    }
+  };
+
+  const moveNotebook = (id, targetId) => {
+    const order = railList.map(notebook => notebook.id);
+    const from = order.indexOf(id);
+    const to = order.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+
+    const rankedCount = preferredOrder.filter(notebookId => notebooks[notebookId]).length;
+    order.splice(from, 1);
+    order.splice(to, 0, id);
+    saveNotebookOrder(order.slice(0, Math.max(rankedCount, to + 1)));
+  };
+
+  const endNotebookDrag = () => {
+    draggedNotebook.current = null;
+    setDropTarget(null);
+  };
 
   const handleAddNotebookSubmit = async e => {
     e.preventDefault();
@@ -105,7 +230,7 @@ export function NotebookPickerPanel({
         ? NO_NOTEBOOK
         : openCtx?.notebook;
     const scoped = notesInCollection(notes, collection);
-    const sorted = sortNotesByUpdated(scoped);
+    const sorted = sortNotesByDate(scoped, previewSortBy);
     const firstNoteId = sorted[0]?.id || null;
     const activeNoteId = activePreviewNoteByKey[key] || firstNoteId;
     const activeNote =
@@ -126,6 +251,13 @@ export function NotebookPickerPanel({
             {sorted.length} note{sorted.length === 1 ? "" : "s"} in this{" "}
             {openCtx?.type === "notebook" ? "notebook" : "collection"}
           </p>
+          {sorted.length > 0 && (
+            <PreviewSort
+              key={key}
+              value={previewSortBy}
+              onChange={setPreviewSortBy}
+            />
+          )}
           <button
             type="button"
             className="uiButton uiButtonGhost notebookPreviewOpenNotebookBtn"
@@ -152,24 +284,37 @@ export function NotebookPickerPanel({
         ) : (
           <div className="notebookPreviewLayout">
             <ul className="notebookPreviewList notebookPreviewList--left">
-              {sorted.map(n => (
-                <li key={n.id} className="notebookPreviewItem">
-                  <button
-                    type="button"
-                    className={`notebookPreviewItemBtn${
-                      n.id === activeNote?.id ? " is-active" : ""
-                    }`}
-                    onMouseEnter={() => onHoverNote(n)}
-                    onFocus={() => onHoverNote(n)}
-                    onClick={() => onOpenNote(n, openCtx)}
-                  >
-                    <span className="notebookPreviewItemTitle">{n.title}</span>
-                    <span className="notebookPreviewItemSnippet">
-                      {textPreview(n.content, 54) || "Empty note"}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {sorted.map(n => {
+                const timestamp = noteTimestamp(n, previewSortBy);
+                return (
+                  <li key={n.id} className="notebookPreviewItem">
+                    <button
+                      type="button"
+                      className={`notebookPreviewItemBtn${
+                        n.id === activeNote?.id ? " is-active" : ""
+                      }`}
+                      onMouseEnter={() => onHoverNote(n)}
+                      onFocus={() => onHoverNote(n)}
+                      onClick={() => onOpenNote(n, openCtx)}
+                    >
+                      <span className="notebookPreviewItemHeading">
+                        <span className="notebookPreviewItemTitle">{n.title}</span>
+                        {Number.isFinite(timestamp) && (
+                          <time
+                            className="notebookPreviewItemDate"
+                            dateTime={new Date(timestamp).toISOString()}
+                          >
+                            {previewDateFormat.format(timestamp)}
+                          </time>
+                        )}
+                      </span>
+                      <span className="notebookPreviewItemSnippet">
+                        {textPreview(n.content, 54) || "Empty note"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             <div className="notebookPreviewFocus">
               <h4 className="notebookPreviewFocusTitle">
@@ -284,9 +429,19 @@ export function NotebookPickerPanel({
               >
                 <span aria-hidden="true">←</span> All notebooks
               </button>
-              <span className="notebookPickerRailHint">
-                Choose another collection
-              </span>
+              <div className="notebookPickerRailOrder">
+                {preferredOrder.length ? (
+                  <button
+                    type="button"
+                    className="uiButton uiButtonGhost notebookPickerResetOrder"
+                    onClick={() => saveNotebookOrder([])}
+                  >
+                    Reset to date created
+                  </button>
+                ) : (
+                  <span className="notebookPickerRailHint">Date created · newest first</span>
+                )}
+              </div>
             </div>
           ) : null}
           <div className="notebookPickerGrid">
@@ -338,11 +493,26 @@ export function NotebookPickerPanel({
           </button>
         </div>
 
-        {list.map(nb => {
+        {(previewContext ? railList : list).map((nb, index) => {
           const key = `nb-${nb.id}`;
           const scoped = notesInCollection(notes, nb);
           return (
-            <div key={nb.id} className="notebookPickerCardWrap">
+            <div
+              key={nb.id}
+              className={`notebookPickerCardWrap${previewContext ? " notebookPickerReorderRow" : ""}${dropTarget === nb.id ? " is-drop-target" : ""}`}
+              onDragOver={previewContext ? event => {
+                if (draggedNotebook.current == null || draggedNotebook.current === nb.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget(nb.id);
+              } : undefined}
+              onDrop={previewContext ? event => {
+                if (draggedNotebook.current == null) return;
+                event.preventDefault();
+                moveNotebook(draggedNotebook.current, nb.id);
+                endNotebookDrag();
+              } : undefined}
+            >
               <button
                 type="button"
                 className={`notebookPickerCard${
@@ -364,6 +534,42 @@ export function NotebookPickerPanel({
                   {scoped.length} notes
                 </span>
               </button>
+              {previewContext && railList.length > 1 && (
+                <div className="notebookPickerReorderControls">
+                  <span
+                    className="notebookPickerDragHandle"
+                    title="Drag to reorder"
+                    aria-hidden="true"
+                    draggable
+                    onDragStart={event => {
+                      draggedNotebook.current = nb.id;
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", String(nb.id));
+                      const row = event.currentTarget.closest(".notebookPickerCardWrap");
+                      event.dataTransfer.setDragImage(row, 12, 12);
+                    }}
+                    onDragEnd={endNotebookDrag}
+                  >
+                    ⠿
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Move ${nb.name} earlier`}
+                    disabled={index === 0}
+                    onClick={() => moveNotebook(nb.id, railList[index - 1].id)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${nb.name} later`}
+                    disabled={index === railList.length - 1}
+                    onClick={() => moveNotebook(nb.id, railList[index + 1].id)}
+                  >
+                    ↓
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}
@@ -392,7 +598,7 @@ export function NotesListPanel({
   const pageSize = 12;
   const title = collectionLabel(selectedNotebook);
   const list = useMemo(
-    () => sortNotesByUpdated(notesInCollection(notes, selectedNotebook)),
+    () => sortNotesByDate(notesInCollection(notes, selectedNotebook)),
     [notes, selectedNotebook]
   );
 

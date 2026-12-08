@@ -440,6 +440,8 @@ function MainPage() {
         <div className="mainWorkspace">
         {appPhase === "notebooks" && (
           <NotebookPickerPanel
+            key={sessionUser.id}
+            userId={sessionUser.id}
             notebooks={notebooks}
             notes={notes}
             onOpenNotebook={openNotebook}
