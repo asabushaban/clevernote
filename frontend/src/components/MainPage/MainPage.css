@@ -1089,6 +1089,11 @@
   text-transform: uppercase;
 }
 
+.notebookPickerResetOrder {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
 .notebookPickerGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
@@ -1112,6 +1117,61 @@
 .notebookPickerCardWrap {
   position: relative;
   overflow: visible;
+}
+
+.notebookPickerReorderRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 4px;
+  border-radius: var(--radius-md);
+}
+
+.notebookPickerReorderRow.is-drop-target {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.notebookPickerReorderControls {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-content: center;
+  gap: 2px;
+  color: var(--text-secondary);
+}
+
+.notebookPickerDragHandle {
+  display: grid;
+  grid-row: span 2;
+  place-items: center;
+  width: 18px;
+  cursor: grab;
+  user-select: none;
+}
+
+.notebookPickerDragHandle:active {
+  cursor: grabbing;
+}
+
+.notebookPickerReorderControls button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.notebookPickerReorderControls button:hover:not(:disabled) {
+  background: var(--brand-soft);
+  color: var(--text-primary);
+}
+
+.notebookPickerReorderControls button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .notebookPickerWorkspace.is-previewing .notebookPickerCard {

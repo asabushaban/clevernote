@@ -102,6 +102,7 @@ function PreviewSort({ value, onChange }) {
 export function NotebookPickerPanel({
   notebooks,
   notes,
+  userId,
   onOpenNotebook,
   onOpenNote,
   onCreateNote,
@@ -116,6 +117,55 @@ export function NotebookPickerPanel({
   const [createError, setCreateError] = useState("");
   const [isCreatingNotebook, setIsCreatingNotebook] = useState(false);
   const list = useMemo(() => Object.values(notebooks), [notebooks]);
+  const orderKey = userId == null ? null : `clevernote:notebook-order:${userId}`;
+  const [preferredOrder, setPreferredOrder] = useState(() => {
+    try {
+      const saved = orderKey && JSON.parse(window.localStorage.getItem(orderKey));
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const draggedNotebook = useRef(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const railList = useMemo(() => {
+    const ranks = new Map(preferredOrder.map((id, index) => [id, index]));
+    return [...list].sort((a, b) => {
+      const rankA = ranks.get(a.id) ?? Infinity;
+      const rankB = ranks.get(b.id) ?? Infinity;
+      if (rankA !== rankB) return rankA - rankB;
+      return (
+        noteTimestamp(b, "createdAt") - noteTimestamp(a, "createdAt") ||
+        b.id - a.id
+      );
+    });
+  }, [list, preferredOrder]);
+
+  const saveNotebookOrder = order => {
+    setPreferredOrder(order);
+    try {
+      if (orderKey) window.localStorage.setItem(orderKey, JSON.stringify(order));
+    } catch {
+      // Keep the current order available if browser storage is unavailable.
+    }
+  };
+
+  const moveNotebook = (id, targetId) => {
+    const order = railList.map(notebook => notebook.id);
+    const from = order.indexOf(id);
+    const to = order.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+
+    const rankedCount = preferredOrder.filter(notebookId => notebooks[notebookId]).length;
+    order.splice(from, 1);
+    order.splice(to, 0, id);
+    saveNotebookOrder(order.slice(0, Math.max(rankedCount, to + 1)));
+  };
+
+  const endNotebookDrag = () => {
+    draggedNotebook.current = null;
+    setDropTarget(null);
+  };
 
   const handleAddNotebookSubmit = async e => {
     e.preventDefault();
@@ -379,9 +429,19 @@ export function NotebookPickerPanel({
               >
                 <span aria-hidden="true">←</span> All notebooks
               </button>
-              <span className="notebookPickerRailHint">
-                Choose another collection
-              </span>
+              <div className="notebookPickerRailOrder">
+                {preferredOrder.length ? (
+                  <button
+                    type="button"
+                    className="uiButton uiButtonGhost notebookPickerResetOrder"
+                    onClick={() => saveNotebookOrder([])}
+                  >
+                    Reset to date created
+                  </button>
+                ) : (
+                  <span className="notebookPickerRailHint">Date created · newest first</span>
+                )}
+              </div>
             </div>
           ) : null}
           <div className="notebookPickerGrid">
@@ -433,11 +493,26 @@ export function NotebookPickerPanel({
           </button>
         </div>
 
-        {list.map(nb => {
+        {(previewContext ? railList : list).map((nb, index) => {
           const key = `nb-${nb.id}`;
           const scoped = notesInCollection(notes, nb);
           return (
-            <div key={nb.id} className="notebookPickerCardWrap">
+            <div
+              key={nb.id}
+              className={`notebookPickerCardWrap${previewContext ? " notebookPickerReorderRow" : ""}${dropTarget === nb.id ? " is-drop-target" : ""}`}
+              onDragOver={previewContext ? event => {
+                if (draggedNotebook.current == null || draggedNotebook.current === nb.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget(nb.id);
+              } : undefined}
+              onDrop={previewContext ? event => {
+                if (draggedNotebook.current == null) return;
+                event.preventDefault();
+                moveNotebook(draggedNotebook.current, nb.id);
+                endNotebookDrag();
+              } : undefined}
+            >
               <button
                 type="button"
                 className={`notebookPickerCard${
@@ -459,6 +534,42 @@ export function NotebookPickerPanel({
                   {scoped.length} notes
                 </span>
               </button>
+              {previewContext && railList.length > 1 && (
+                <div className="notebookPickerReorderControls">
+                  <span
+                    className="notebookPickerDragHandle"
+                    title="Drag to reorder"
+                    aria-hidden="true"
+                    draggable
+                    onDragStart={event => {
+                      draggedNotebook.current = nb.id;
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", String(nb.id));
+                      const row = event.currentTarget.closest(".notebookPickerCardWrap");
+                      event.dataTransfer.setDragImage(row, 12, 12);
+                    }}
+                    onDragEnd={endNotebookDrag}
+                  >
+                    ⠿
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Move ${nb.name} earlier`}
+                    disabled={index === 0}
+                    onClick={() => moveNotebook(nb.id, railList[index - 1].id)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${nb.name} later`}
+                    disabled={index === railList.length - 1}
+                    onClick={() => moveNotebook(nb.id, railList[index + 1].id)}
+                  >
+                    ↓
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}

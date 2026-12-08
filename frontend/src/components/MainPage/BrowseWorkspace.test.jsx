@@ -143,3 +143,40 @@ test("sorts preview notes and displays the corresponding date beside each title"
   expect(firstTitle()).toBe("Second work note");
   expect(firstDate()).toBe(newerCreation);
 });
+
+test("keeps dragged notebooks ahead of the creation-date order and can reset it", () => {
+  const userId = 314;
+  const storageKey = `clevernote:notebook-order:${userId}`;
+  const datedNotebooks = {
+    10: { ...notebooks[10], createdAt: "2026-07-24T12:00:00.000Z" },
+    20: { ...notebooks[20], createdAt: "2026-07-23T12:00:00.000Z" },
+  };
+  const openRail = notebookList => {
+    const view = render(
+      <NotebookPickerPanel userId={userId} notebooks={notebookList} notes={notes} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Work 1 notes/i }));
+    return view;
+  };
+  const railNames = () =>
+    Array.from(document.querySelectorAll(".notebookPickerCardName"), card => card.textContent);
+
+  const { unmount } = openRail(datedNotebooks);
+  expect(railNames()).toEqual(["All notes", "No notebook", "Work", "Personal"]);
+  const dataTransfer = { setData: jest.fn(), setDragImage: jest.fn() };
+  const handles = screen.getAllByTitle("Drag to reorder");
+  fireEvent.dragStart(handles[1], { dataTransfer });
+  fireEvent.dragOver(handles[0], { dataTransfer });
+  fireEvent.drop(handles[0], { dataTransfer });
+  expect(railNames()).toEqual(["All notes", "No notebook", "Personal", "Work"]);
+  unmount();
+
+  openRail({
+    ...datedNotebooks,
+    30: { id: 30, name: "New", createdAt: "2026-07-25T12:00:00.000Z" },
+  });
+  expect(railNames()).toEqual(["All notes", "No notebook", "Personal", "New", "Work"]);
+  fireEvent.click(screen.getByRole("button", { name: "Reset to date created" }));
+  expect(railNames()).toEqual(["All notes", "No notebook", "New", "Work", "Personal"]);
+  window.localStorage.removeItem(storageKey);
+});
