@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+# Docker Desktop can install its credential helper outside the shell PATH.
+if [ -d /Applications/Docker.app/Contents/Resources/bin ]; then
+  export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"
+fi
+
+exec docker compose up --build "$@"

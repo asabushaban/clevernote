@@ -4,13 +4,69 @@ services:
     container_name: clevernote-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: clevernote_dev
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: &db_db clevernote_dev
+      POSTGRES_USER: &db_user postgres
+      POSTGRES_PASSWORD: &db_password postgres
     ports:
       - "5432:5432"
     volumes:
       - clevernote_postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d clevernote_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    init: true
+    env_file: ./backend/.env
+    environment:
+      NODE_ENV: development
+      DB_HOST: postgres
+      DB_USERNAME: *db_user
+      DB_PASSWORD: *db_password
+      DB_DATABASE: *db_db
+      PORT: 5001
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: sh -c "npm run sequelize -- db:migrate && exec npm start"
+    ports:
+      - "127.0.0.1:5001:5001"
+    volumes:
+      - ./backend/app.js:/app/app.js:ro
+      - ./backend/bin:/app/bin:ro
+      - ./backend/config:/app/config:ro
+      - ./backend/db:/app/db:ro
+      - ./backend/routes:/app/routes:ro
+      - ./backend/utils:/app/utils:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:net').connect(5001, '127.0.0.1', () => process.exit(0))"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 2s
+      timeout: 5s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    init: true
+    environment:
+      BROWSER: none
+      WATCHPACK_POLLING: "1000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./frontend/src:/app/src:ro
+      - ./frontend/public:/app/public:ro
 
 volumes:
   clevernote_postgres_data:

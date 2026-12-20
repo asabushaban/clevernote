@@ -1,65 +1,59 @@
-# Clevernote Local Setup
+# Clevernote local development
 
-This project has two apps:
-- Backend API on `http://localhost:5001`
-- Frontend on `http://localhost:3000`
+Start Docker Desktop or Docker Engine with Compose 2.20.2 or later.
+If you don't have a backend/.env yet, copy backend/.env.example to
+backend/.env and replace JWT_SECRET with a random development secret.
 
-## Prerequisites
+From the repository root run
 
-- Node `16.20.2` (see `.nvmrc`)
-- npm `8+`
-- Docker Desktop (recommended for PostgreSQL)
+```sh
+./dev
+```
 
-## 1) Use the correct Node/npm version
+Open http://localhost:3000 after React finishes compiling. The frontend
+runs on Node 22 and proxies API requests to Express on Node 24. You can
+also reach Express directly at http://localhost:5001. PostgreSQL 14 uses
+the existing Compose volume. Compose overrides the database settings and PORT inside
+the backend container, so your host settings can stay unchanged.
 
-```bash
+The command runs `docker compose up --build`. It installs dependencies
+inside the images, waits for PostgreSQL, runs pending migrations and
+starts both development servers. Source edits reload automatically.
+Run `./dev` again after changing dependencies or environment settings.
+
+## Docker commands
+
+| Command | What it does |
+| --- | --- |
+| `./dev` | Start all services and show live logs, including backend requests. |
+| `./dev -d` | Start all services in the background. |
+| `docker compose logs -f backend` | Follow backend logs only, including HTTP requests. |
+| `docker compose stop` | Stop all services and keep the database volume. |
+
+Press Ctrl+C during `./dev` to stop the stack. When following logs with
+`docker compose logs -f backend`, Ctrl+C stops only the log stream.
+
+## Demo data
+
+To add demo data to a fresh database, run this once while the backend is running.
+
+```sh
+docker compose exec backend npm run sequelize -- db:seed:all
+```
+
+## Optional host setup
+
+Stop the containerized app servers before using their ports locally.
+Use the same backend/.env as above with DB_HOST=127.0.0.1 and database credentials matching Compose.
+The root .nvmrc selects Node 24 for local development.
+
+```sh
 nvm install
 nvm use
-node -v
-npm -v
-```
-
-## 2) Install dependencies
-
-```bash
 npm install
-```
-
-## 3) Create backend environment file
-
-```bash
-cp backend/.env.example backend/.env
-```
-
-## 4) Start PostgreSQL
-
-```bash
-docker compose up -d postgres
-```
-
-If you use a local PostgreSQL install instead of Docker, update `backend/.env` to match your local credentials.
-
-## 5) Run database migrations and seed data
-
-```bash
+docker compose up -d --wait postgres
 npm run db:migrate
-npm run db:seed
-```
-
-## 6) Start the apps
-
-Run backend:
-```bash
 npm run dev:backend
 ```
 
-In a second terminal, run frontend:
-```bash
-npm run dev:frontend
-```
-
-## Common troubleshooting
-
-- `ECONNREFUSED 127.0.0.1:5432`: PostgreSQL is not running.
-- `lockfileVersion@2` warning: npm is too old; switch to Node 16 with npm 8+.
-- Frontend cannot reach API: confirm backend is running on port `5001`.
+In a second terminal run `npm run dev:frontend`.
