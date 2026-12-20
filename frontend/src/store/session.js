@@ -1,4 +1,4 @@
-import { csrfFetch } from "./csrf";
+import { csrfFetch, restoreCSRF } from "./csrf";
 
 const SET_USER = "session/setUser";
 const REMOVE_USER = "session/removeUser";
@@ -46,6 +46,10 @@ export const login = user => async dispatch => {
 };
 
 export const restoreUser = () => async dispatch => {
+  // On first load, concurrent requests can set different CSRF secrets.
+  if (process.env.NODE_ENV !== "production") {
+    await restoreCSRF();
+  }
   const response = await csrfFetch("/api/session");
   const data = await response.json();
   dispatch(setUser(data.user));
