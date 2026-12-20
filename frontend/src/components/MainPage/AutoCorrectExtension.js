@@ -87,7 +87,7 @@ const AutoCorrectExtension = Extension.create({
             return this.getState(state);
           },
           handleTextInput: (view, from, to, text) => {
-            if (!/[\s.,!?;:)\]\n]/.test(text)) return false;
+            if (!/^[\s.,!?;:)\]]/.test(text)) return false;
 
             const { state } = view;
             const $from = state.doc.resolve(from);
@@ -107,9 +107,10 @@ const AutoCorrectExtension = Extension.create({
 
             const replacement = preserveCase(typedWord, correction);
             const wordStart = from - typedWord.length;
-            const tr = state.tr.insertText(replacement, wordStart, from);
+            // Insert the delimiter with the correction so it uses the new word length.
+            const tr = state.tr.insertText(replacement + text, wordStart, to);
             view.dispatch(tr);
-            return false;
+            return true;
           },
         },
       }),
